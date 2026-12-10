@@ -442,6 +442,64 @@ else
   ko "the git wrapper logged nothing, so the check proves nothing"
 fi
 
+printf "\nTest group: --all-repos finds repositories inside a plain folder\n"
+
+deep_home="$TMPDIR/deep-home"
+folder="$deep_home/Desktop/Repositories/group/folder"
+
+gamma="$folder/gamma"
+make_checkout "$gamma" gamma
+merged_worktree "$gamma" "$folder/gamma.worktrees/one" gamma-one
+merged_worktree "$gamma" "$folder/gamma.worktrees/two" gamma-two
+age "$folder/gamma.worktrees/one"
+age "$folder/gamma.worktrees/two"
+
+# Found only through a worktree in a plain folder.
+epsilon="$TMPDIR/elsewhere/epsilon"
+make_checkout "$epsilon" epsilon
+merged_worktree "$epsilon" "$deep_home/Desktop/Repositories/group/epsilon.worktrees/done" epsilon-done
+age "$deep_home/Desktop/Repositories/group/epsilon.worktrees/done"
+
+# A repository inside another repository is not looked for.
+outer="$deep_home/Desktop/Repositories/group/outer"
+make_checkout "$outer" outer
+make_checkout "$outer/inner" inner
+merged_worktree "$outer/inner" "$TMPDIR/elsewhere/inner-done" inner-done
+age "$TMPDIR/elsewhere/inner-done"
+
+deep_client="$folder/Client-Repo"
+make_checkout "$deep_client" deep-client
+merged_worktree "$deep_client" "$folder/Client-Repo.worktrees/done" deep-client-done
+merged_worktree "$deep_client" "$folder/other.worktrees/hidden" deep-client-hidden
+age "$folder/Client-Repo.worktrees/done"
+age "$folder/other.worktrees/hidden"
+excluded_folder="$deep_home/Desktop/Repositories/group/Client-Repo-folder"
+make_checkout "$excluded_folder/plain" client-folder
+merged_worktree "$excluded_folder/plain" "$excluded_folder/plain.worktrees/done" client-folder-done
+age "$excluded_folder/plain.worktrees/done"
+ln -s "$excluded_folder" "$deep_home/Desktop/Repositories/group/linked"
+
+: > "$GIT_LOG"
+output="$(cd "$TMPDIR" && HOME="$deep_home" PATH="$TMPDIR/bin:$PATH" "$CLEAN" --all-repos --dry-run 2>&1)"
+status=$?
+if [ "$status" -eq 0 ]; then ok "a dry run exits 0"; else ko "a dry run exits $status"; printf '%s\n' "$output"; fi
+assert_reports "lists each worktree once, and none from a repository inside a repository" "would remove 3" "$output"
+assert_reports "finds a repository one folder deeper" "(gamma-one)" "$output"
+assert_reports "finds a repository through its worktree in a plain folder" "(epsilon-done)" "$output"
+if grep -E --quiet "gamma.worktrees/(one|two) rev-parse .*--git-common-dir" "$GIT_LOG"; then
+  ko "asks git about each worktree of a repository already found"
+else
+  ok "asks git nothing to place a worktree of a repository already found"
+fi
+if grep --quiet Client-Repo "$GIT_LOG" || printf '%s' "$output" | grep --quiet Client-Repo; then
+  ko "read an excluded folder one folder deeper"
+  grep Client-Repo "$GIT_LOG"
+elif [ -s "$GIT_LOG" ]; then
+  ok "never reads an excluded folder, at any depth or through a link"
+else
+  ko "the git wrapper logged nothing, so the check proves nothing"
+fi
+
 printf "\nTest group: an excluded repository without --all-repos\n"
 
 output="$(cd "$client" && HOME="$home" "$CLEAN" --dry-run 2>&1)"
