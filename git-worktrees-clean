@@ -22,8 +22,9 @@ branch, and deletes the branch. With a path, checks only that worktree.
 checks still apply.
 
 --all-repos checks every repository under ~/Desktop/Repositories/<group>/<repo>,
-~/dotfiles and ~/git-worktrees, and every repository that owns a worktree under
-<repo>/.claude/worktrees or ~/git-worktrees. It never reads a folder whose name
+~/Desktop/Repositories/<group>/<folder>/<repo>, ~/dotfiles and ~/git-worktrees,
+and every repository that owns a worktree in one of those folders or under
+<repo>/.claude/worktrees. It never reads a folder whose name
 starts with a prefix listed in the excluded file, and it also keeps a worktree
 whose git index or HEAD changed in the last 24 hours, since a session may still
 be using it. A run without --all-repos ignores the excluded file, so it checks
@@ -392,6 +393,11 @@ check_listing() {
   done <<< "$listing"$'\n'
 }
 
+# True when $1 is a checkout, a worktree or a bare repository.
+is_repository() {
+  [ -f "$1/.git" ] || [ -d "$1/.git" ] || { [ -f "$1/HEAD" ] && [ -d "$1/objects" ]; }
+}
+
 # Adds the repository at $1 to $common_dirs, once per common git dir. A
 # worktree whose .git file points into an excluded folder is dropped before
 # git reads anything there.
@@ -400,14 +406,18 @@ add_candidate() {
   local directory="$1" line="" common
 
   is_excluded "$directory" && return
+  is_repository "$directory" || return
   if [ -f "$directory/.git" ]; then
     IFS= read -r line < "$directory/.git"
     case "$line" in
       "gitdir: "*) is_excluded "${line#gitdir: }" && return ;;
       *) return ;;
     esac
-  elif [ ! -d "$directory/.git" ] && { [ ! -f "$directory/HEAD" ] || [ ! -d "$directory/objects" ]; }; then
-    return
+    # A worktree of a repository already found is not worth a git call.
+    common="${line#gitdir: }"
+    case $'\n'"$common_dirs" in
+      *$'\n'"${common%/worktrees/*}"$'\n'*) return ;;
+    esac
   fi
 
   common="$(git -C "$directory" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return
@@ -441,11 +451,19 @@ add_with_claude_worktrees() {
 }
 
 find_repositories() {
-  local group repository worktree
+  local group repository nested worktree
 
   while IFS= read -r group; do
     while IFS= read -r repository; do
       add_with_claude_worktrees "$repository"
+      # A plain folder may hold repositories. One reached through a link may
+      # be an excluded folder under another name, so it is not looked inside.
+      if [ -L "$repository" ] || is_repository "$repository"; then
+        continue
+      fi
+      while IFS= read -r nested; do
+        add_with_claude_worktrees "$nested"
+      done < <(subdirectories "$repository")
     done < <(subdirectories "$group")
   done < <(subdirectories "$HOME/Desktop/Repositories")
 

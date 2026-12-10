@@ -65,6 +65,7 @@ would free 1.6G
 `--all-repos` checks every repository on the machine instead of the current one. It looks in:
 
 - `~/Desktop/Repositories/<group>/<repo>`
+- `~/Desktop/Repositories/<group>/<folder>/<repo>`, when `<folder>` is not itself a repository
 - `~/dotfiles`
 - `~/git-worktrees/<repo>` and `~/git-worktrees/<repo>/<worktree>`
 - `<repo>/.claude/worktrees/<worktree>` of each of those
