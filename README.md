@@ -49,9 +49,12 @@ removed 2
 kept 2
   /code/app-feature-c (feature-c) - work not on origin/main
   /code/app-feature-d (feature-d) - uncommitted changes or untracked files
+freed 1.6G
 ```
 
-`--dry-run` works with every form. It prints what would be removed, with each worktree's size and why, what would be kept and why, and the total size, and removes nothing. It still fetches the default branch so the answer is current, and runs `git status` without refreshing any index:
+The last line is the space the removed worktrees took, measured with `du` just before removing them. A worktree that git would not remove is not counted.
+
+`--dry-run` works with every form. It prints what would be removed, with each worktree's size and why, what would be kept and why, and the total size, and removes nothing. Its total matches what the run would free. A file hard-linked into several of the worktrees, as pnpm leaves them, counts once, under the first worktree that holds it. It still fetches the default branch so the answer is current, and runs `git status` without refreshing any index:
 
 ```
 would remove 2

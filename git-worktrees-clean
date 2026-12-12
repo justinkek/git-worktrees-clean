@@ -47,6 +47,9 @@ the path), it is locked, has no branch checked out, has uncommitted changes or
 untracked files, or its branch's work is not on the default branch. Files
 matched by ignore rules do not keep a worktree.
 
+The last line says how much space the removed worktrees took, measured just
+before removing them. A file hard-linked into several of them counts once.
+
 Exit codes:
   0  finished (with a path: the worktree and its branch were removed)
   1  with a path: the worktree was kept, and the reason is printed
@@ -156,9 +159,11 @@ human_size() {
 }
 
 removed=""
+gone=""
 kept=""
 skipped=""
 vanished=""
+pending=""
 free_kilobytes=0
 main_checkout=""
 problem=""
@@ -251,15 +256,6 @@ keep() {
   kept="${kept}$1"$'\n'
 }
 
-would_remove() {
-  local worktree_path="$1" branch="$2" reason="$3" kilobytes
-
-  kilobytes="$(du -sk "$worktree_path" 2>/dev/null | cut -f 1)"
-  [ -n "$kilobytes" ] || kilobytes=0
-  free_kilobytes=$((free_kilobytes + kilobytes))
-  removed="${removed}${worktree_path} ($branch) - $(human_size "$kilobytes") - $reason"$'\n'
-}
-
 check_worktree() {
   local worktree_path="$1" branch="$2" locked="$3" outstanding
 
@@ -309,24 +305,9 @@ check_worktree() {
     return
   fi
 
-  if [ -n "$dry_run" ]; then
-    would_remove "$worktree_path" "$branch" "$merge_kind"
-    return
-  fi
-
-  # Unlocking first keeps git's own cleanliness check on the removal, and the
-  # lock goes back on if git refuses.
-  [ -z "$locked" ] || git worktree unlock "$worktree_path"
-  if ! git worktree remove "$worktree_path" 2>/dev/null; then
-    [ -z "$locked" ] || git worktree lock ${lock_reason:+--reason "$lock_reason"} "$worktree_path"
-    keep "$worktree_path ($branch) - git would not remove the worktree"
-    return
-  fi
-  if ! git branch --delete --force --quiet "$branch"; then
-    keep "$worktree_path ($branch) - worktree removed, but git would not delete the branch"
-    return
-  fi
-  removed="${removed}${worktree_path} ($branch)"$'\n'
+  # Removal waits until every repository is checked, so one du run can measure
+  # every worktree to be removed.
+  pending="${pending}${main_checkout}"$'\x1f'"${worktree_path}"$'\x1f'"${branch}"$'\x1f'"${locked}"$'\x1f'"${lock_reason}"$'\x1f'"${merge_kind}"$'\n'
 }
 
 check_vanished() {
@@ -340,9 +321,9 @@ check_vanished() {
     if ! is_merged "$branch"; then
       keep "$worktree_path ($branch) - directory already gone, branch kept: work not on $target"
     elif [ -n "$dry_run" ]; then
-      removed="${removed}${worktree_path} ($branch) - directory was already gone, branch would be deleted"$'\n'
+      gone="${gone}${worktree_path} ($branch) - directory was already gone, branch would be deleted"$'\n'
     elif git branch --delete --force --quiet "$branch"; then
-      removed="${removed}${worktree_path} ($branch) - directory was already gone"$'\n'
+      gone="${gone}${worktree_path} ($branch) - directory was already gone"$'\n'
     else
       keep "$worktree_path ($branch) - directory already gone, but git would not delete the branch"
     fi
@@ -510,6 +491,60 @@ else
   check_vanished
 fi
 
+# Measures every pending worktree in one du run, then removes each. du counts
+# a file hard-linked into several of them once, under the first, since
+# removing them all frees it once.
+remove_pending() {
+  local checkout worktree_path branch locked lock_reason kind kilobytes index=0
+  local paths=() measured_paths=() measured_sizes=() line
+
+  while IFS=$'\x1f' read -r checkout worktree_path _; do
+    [ -n "$worktree_path" ] && paths+=("$worktree_path")
+  done <<< "$pending"
+  [ "${#paths[@]}" -gt 0 ] || return 0
+
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    measured_sizes+=("${line%%$'\t'*}")
+    measured_paths+=("${line#*$'\t'}")
+  done < <(du -sk "${paths[@]}" 2>/dev/null)
+
+  # du prints its folders in the order given, and skips one it cannot read.
+  while IFS=$'\x1f' read -r checkout worktree_path branch locked lock_reason kind; do
+    [ -n "$worktree_path" ] || continue
+    kilobytes=0
+    if [ "$index" -lt "${#measured_paths[@]}" ] && [ "${measured_paths[index]}" = "$worktree_path" ]; then
+      kilobytes="${measured_sizes[index]}"
+      index=$((index + 1))
+    fi
+
+    if [ -n "$dry_run" ]; then
+      free_kilobytes=$((free_kilobytes + kilobytes))
+      removed="${removed}${worktree_path} ($branch) - $(human_size "$kilobytes") - $kind"$'\n'
+      continue
+    fi
+
+    if ! cd "$checkout"; then
+      keep "$worktree_path ($branch) - cannot enter the main checkout at $checkout"
+      continue
+    fi
+    # Unlocking first keeps git's own cleanliness check on the removal, and the
+    # lock goes back on if git refuses.
+    [ -z "$locked" ] || git worktree unlock "$worktree_path"
+    if ! git worktree remove "$worktree_path" 2>/dev/null; then
+      [ -z "$locked" ] || git worktree lock ${lock_reason:+--reason "$lock_reason"} "$worktree_path"
+      keep "$worktree_path ($branch) - git would not remove the worktree"
+      continue
+    fi
+    free_kilobytes=$((free_kilobytes + kilobytes))
+    if ! git branch --delete --force --quiet "$branch"; then
+      keep "$worktree_path ($branch) - worktree removed, but git would not delete the branch"
+      continue
+    fi
+    removed="${removed}${worktree_path} ($branch)"$'\n'
+  done <<< "$pending"
+}
+
 print_group() {
   local label="$1" body="$2" count=0
 
@@ -519,13 +554,19 @@ print_group() {
   return 0
 }
 
+remove_pending
+
 if [ -n "$dry_run" ]; then
-  print_group "would remove" "$removed"
+  print_group "would remove" "$removed$gone"
 else
-  print_group removed "$removed"
+  print_group removed "$removed$gone"
 fi
 print_group kept "$kept"
 [ -z "$all_repos" ] || [ -z "$skipped" ] || print_group skipped "$skipped"
-[ -z "$dry_run" ] || printf 'would free %s\n' "$(human_size "$free_kilobytes")"
+if [ -n "$dry_run" ]; then
+  printf 'would free %s\n' "$(human_size "$free_kilobytes")"
+else
+  printf 'freed %s\n' "$(human_size "$free_kilobytes")"
+fi
 
 [ -z "$requested_path" ] || [ -z "$kept" ]
