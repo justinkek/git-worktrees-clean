@@ -51,7 +51,7 @@ kept 2
   /code/app-feature-d (feature-d) - uncommitted changes or untracked files
 ```
 
-`--dry-run` works with every form. It prints what would be removed, with each worktree's size and why, what would be kept and why, and the total size, and removes nothing. It still fetches the default branch so the answer is current, and runs `git status` without refreshing any index:
+`--dry-run` works with every form. It prints what would be removed, with each worktree's size and why, what would be kept and why, and the total size, and removes nothing. A file hard-linked into several of the worktrees, as pnpm leaves them, counts once in the total, under the first worktree that holds it. It still fetches the default branch so the answer is current, and runs `git status` without refreshing any index:
 
 ```
 would remove 2

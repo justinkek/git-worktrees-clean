@@ -521,5 +521,29 @@ if ! worktree_there "$home/git-worktrees/Client-Repo.worktrees/done"; then ok "r
 status=$?
 if [ "$status" -eq 2 ]; then ok "exits 2 for --all-repos with a path"; else ko "exits $status for --all-repos with a path"; fi
 
+printf "\nTest group: space a file shared between worktrees takes\n"
+
+# Random bytes, so no file system can compress them or store them sparsely.
+write_megabytes() {
+  mkdir -p "$(dirname "$1")"
+  head -c $(($2 * 1024 * 1024)) /dev/urandom > "$1"
+}
+
+shared="$TMPDIR/shared"
+make_repository "$shared"
+make_worktree "$shared" first
+make_worktree "$shared" second
+on_main "$shared" merge --quiet --no-edit first
+on_main "$shared" merge --quiet --no-edit second
+on_main "$shared" push --quiet origin main
+# One file in both worktrees, as a package manager that hard-links its store
+# leaves it.
+write_megabytes "$shared/first/node_modules/package" 3
+mkdir -p "$shared/second/node_modules"
+ln "$shared/first/node_modules/package" "$shared/second/node_modules/package"
+
+output="$(cd "$shared/checkout" && "$CLEAN" --dry-run 2>&1)"
+assert_reports "a dry run counts a file in two worktrees once" "would free 3.0M" "$output"
+
 printf "\n%d passed, %d failed\n" "$pass" "$fail"
 [ "$fail" -eq 0 ]
