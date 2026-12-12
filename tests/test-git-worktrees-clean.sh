@@ -545,5 +545,61 @@ ln "$shared/first/node_modules/package" "$shared/second/node_modules/package"
 output="$(cd "$shared/checkout" && "$CLEAN" --dry-run 2>&1)"
 assert_reports "a dry run counts a file in two worktrees once" "would free 3.0M" "$output"
 
+output="$(cd "$shared/checkout" && "$CLEAN" 2>&1)"
+assert_reports "a run counts a file in two worktrees once" "freed 3.0M" "$output"
+if [ "$(printf '%s\n' "$output" | tail -n 1)" = "freed 3.0M" ]; then
+  ok "a run says what it freed on its last line"
+else
+  ko "the last line is not what it freed:"
+  printf '%s\n' "$output"
+fi
+
+printf "\nTest group: a run counts only the worktrees it removed\n"
+
+freed="$TMPDIR/freed"
+make_repository "$freed"
+make_worktree "$freed" merged
+make_worktree "$freed" dirty
+make_worktree "$freed" locked
+on_main "$freed" merge --quiet --no-edit merged
+on_main "$freed" merge --quiet --no-edit dirty
+on_main "$freed" merge --quiet --no-edit locked
+on_main "$freed" push --quiet origin main
+on_main "$freed" worktree lock "$freed/locked"
+write_megabytes "$freed/merged/node_modules/package" 2
+write_megabytes "$freed/dirty/node_modules/package" 5
+printf 'edited\n' >> "$freed/dirty/dirty.txt"
+write_megabytes "$freed/locked/node_modules/package" 7
+
+output="$(cd "$freed/checkout" && "$CLEAN" --dry-run 2>&1)"
+dry_total="$(printf '%s\n' "$output" | sed -n 's/^would free //p')"
+output="$(cd "$freed/checkout" && "$CLEAN" 2>&1)"
+assert_gone "the merged worktree goes" "$freed" merged
+assert_reports "counts only the worktree it removed" "freed 2.0M" "$output"
+assert_reports "frees what the dry run said it would" "freed $dry_total" "$output"
+
+output="$(cd "$freed/checkout" && "$CLEAN" 2>&1)"
+assert_reports "a run that removes nothing frees nothing" "freed 0K" "$output"
+
+# git will not remove a worktree that holds a submodule, so this one passes
+# every check and is still kept.
+refused="$TMPDIR/refused"
+make_repository "$refused"
+git init --quiet --initial-branch=main "$TMPDIR/library"
+git -C "$TMPDIR/library" commit --quiet --allow-empty --message "library"
+make_worktree "$refused" merged
+make_worktree "$refused" submodule
+git -C "$refused/submodule" -c protocol.file.allow=always submodule --quiet add "$TMPDIR/library" library
+git -C "$refused/submodule" commit --quiet --message "add a submodule"
+on_main "$refused" merge --quiet --no-edit merged
+on_main "$refused" merge --quiet --no-edit submodule
+on_main "$refused" push --quiet origin main
+write_megabytes "$refused/merged/node_modules/package" 2
+write_megabytes "$refused/submodule/node_modules/package" 5
+
+output="$(cd "$refused/checkout" && "$CLEAN" 2>&1)"
+assert_reports "says git would not remove the worktree" "(submodule) - git would not remove the worktree" "$output"
+assert_reports "does not count a worktree git would not remove" "freed 2.0M" "$output"
+
 printf "\n%d passed, %d failed\n" "$pass" "$fail"
 [ "$fail" -eq 0 ]

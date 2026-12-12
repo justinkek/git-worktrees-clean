@@ -36,8 +36,7 @@ holds one folder-name prefix per line; blank lines and lines starting with #
 are ignored. With no file, nothing is excluded.
 
 --dry-run prints what would be removed, with its size and reason, what would be
-kept and why, and the total size, and removes nothing. A file hard-linked into
-several of those worktrees counts once.
+kept and why, and the total size, and removes nothing.
 
 A branch counts as merged when merging it into origin's default branch would
 change nothing, or when a commit on the default branch has the same diff as
@@ -47,6 +46,9 @@ A worktree is kept when the command runs from inside it (unless it is named as
 the path), it is locked, has no branch checked out, has uncommitted changes or
 untracked files, or its branch's work is not on the default branch. Files
 matched by ignore rules do not keep a worktree.
+
+The last line says how much space the removed worktrees took, measured just
+before removing them. A file hard-linked into several of them counts once.
 
 Exit codes:
   0  finished (with a path: the worktree and its branch were removed)
@@ -534,6 +536,7 @@ remove_pending() {
       keep "$worktree_path ($branch) - git would not remove the worktree"
       continue
     fi
+    free_kilobytes=$((free_kilobytes + kilobytes))
     if ! git branch --delete --force --quiet "$branch"; then
       keep "$worktree_path ($branch) - worktree removed, but git would not delete the branch"
       continue
@@ -560,6 +563,10 @@ else
 fi
 print_group kept "$kept"
 [ -z "$all_repos" ] || [ -z "$skipped" ] || print_group skipped "$skipped"
-[ -z "$dry_run" ] || printf 'would free %s\n' "$(human_size "$free_kilobytes")"
+if [ -n "$dry_run" ]; then
+  printf 'would free %s\n' "$(human_size "$free_kilobytes")"
+else
+  printf 'freed %s\n' "$(human_size "$free_kilobytes")"
+fi
 
 [ -z "$requested_path" ] || [ -z "$kept" ]
